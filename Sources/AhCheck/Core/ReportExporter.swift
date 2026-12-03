@@ -4,7 +4,12 @@ enum ReportExporter {
     static func text(_ s: ScanSnapshot, redact: Bool = false) -> String {
         var lines = ["AhCheck Diagnostic Report", "Generated: \(s.scannedAt)", "macOS: \(s.hardware.macOS)", "Model: \(s.hardware.model)", "CPU: \(s.hardware.chip) · \(s.hardware.cpuCores) logical cores", "", "KERNEL EXTENSIONS (\(s.kexts.count))"]
         lines += s.kexts.map { "\($0.name) | \($0.bundleIdentifier ?? "unknown id") | \($0.loaded.map { $0 ? "Loaded" : "Not loaded" } ?? "Unknown") | \($0.path)" }
+        lines += ["", "SYSTEM EXTENSIONS (\(s.systemExtensions.count))"] + s.systemExtensions.map { "\($0.bundleIdentifier ?? "unknown id") | \($0.version ?? "unknown version") | \($0.status)" }
         lines += ["", "SERVICES (\(s.services.count))"] + s.services.map { "\($0.identifier) | \($0.state) | PID \($0.pid.map(String.init) ?? "—")" }
+        lines += ["", "HARDWARE", "Computer: \(s.hardware.computerName)", "Model: \(s.hardware.model)", "Processor: \(s.hardware.chip)", "Memory: \(s.hardware.memory)", "macOS: \(s.hardware.macOS)"]
+        lines += s.hardware.graphics.map { "GPU: \($0)" }
+        lines += s.hardware.displays.map { "Display: \($0)" }
+        lines += ["Wi-Fi: \(s.hardware.wifi)", "Bluetooth: \(s.hardware.bluetooth)", "Audio: \(s.hardware.audio)", "USB: \(s.hardware.usb)"]
         lines += ["", "OPENCORE"] + s.openCoreIssues + ["", "DIAGNOSTICS"] + s.diagnostics.map { "[\($0.severity.rawValue)] \($0.title) — \($0.explanation) Evidence: \($0.evidence) Fix: \($0.recommendation)" }
         let report = lines.joined(separator: "\n")
         return redact ? redactText(report) : report

@@ -42,6 +42,14 @@ struct KextRecord: Identifiable, Codable {
     let signature: String?
 }
 
+struct SystemExtensionRecord: Identifiable, Codable {
+    var id: String { bundleIdentifier ?? rawLine }
+    let bundleIdentifier: String?
+    let version: String?
+    let status: String
+    let rawLine: String
+}
+
 struct ServiceRecord: Identifiable, Codable {
     var id: String { identifier }
     let identifier: String
@@ -77,6 +85,7 @@ struct ScanSnapshot: Codable {
     var scannedAt = Date()
     var scanCompleted = false
     var kexts: [KextRecord] = []
+    var systemExtensions: [SystemExtensionRecord] = []
     var services: [ServiceRecord] = []
     var diagnostics: [Diagnostic] = []
     var hardware = HardwareSummary()

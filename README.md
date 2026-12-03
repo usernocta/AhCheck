@@ -28,6 +28,7 @@ The script writes `dist/AhCheck.app` and `dist/AhCheck-macOS.zip`, then verifies
 
 - Enumerates KEXT bundles in `/Library/Extensions` and `/System/Library/Extensions`; optionally includes an EFI OpenCore Kexts directory.
 - Reads bundle identifiers, versions and executable presence; queries `kmutil showloaded` separately to identify observed loaded state.
+- Lists macOS System Extensions separately via `systemextensionsctl`; their state is never merged with KEXT load state.
 - Enumerates launchd plists in system, global and current-user LaunchDaemons/LaunchAgents, and correlates labels with `launchctl list` runtime state.
 - Reports invalid plists, missing declared executables and non-zero launchctl exit states; stopped services remain labeled on-demand rather than failed.
 - Collects system profiler hardware data for CPU/model, graphics, displays, Wi-Fi, Bluetooth, audio and USB, keeping command warnings separate from machine-readable results.
@@ -38,7 +39,7 @@ The script writes `dist/AhCheck.app` and `dist/AhCheck-macOS.zip`, then verifies
 
 ## Limitations
 
-KEXT loading evidence is not proof of hardware functionality. System-protected paths may expose incomplete metadata. Hardware fields that macOS does not provide remain unknown. OpenCore checks cover common file and load-order mismatches, not the full OpenCore schema. Repeated service crash history, comprehensive dependency resolution, AMFI/SIP diagnostics and system-extension monitoring remain planned. Report redaction covers common MAC and UUID patterns and labeled serial values; review exports before sharing. Repair operations are not implemented; recommendations are read-only.
+KEXT loading evidence is not proof of hardware functionality. System-protected paths may expose incomplete metadata. Hardware fields that macOS does not provide remain unknown. OpenCore checks cover common file and load-order mismatches, not the full OpenCore schema. Repeated service crash history, comprehensive dependency resolution and AMFI/SIP diagnostics remain planned. System Extension state reflects the available `systemextensionsctl` output. Report redaction covers common MAC and UUID patterns and labeled serial values; review exports before sharing. AhCheck creates verified EFI backups but does not edit or repair the source EFI; recommendations remain read-only.
 
 Some system information may require granting AhCheck Full Disk Access in System Settings → Privacy & Security. AhCheck does not request elevated privileges or disable SIP/AMFI.
 

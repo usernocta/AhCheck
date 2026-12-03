@@ -214,6 +214,23 @@ struct MainView: View {
                 }
             }
             if model.filteredKexts.count > 250 { Text("Показаны первые 250 результатов. Уточните поиск.").font(.caption).foregroundStyle(.secondary) }
+            card("Расширения macOS", icon: "puzzlepiece.extension.fill") {
+                Text("Это отдельный тип системных расширений. Их состояние показано отдельно от KEXT.").font(.callout).foregroundStyle(.secondary)
+                if model.snapshot.systemExtensions.isEmpty {
+                    Text("macOS не сообщила установленные System Extensions.").foregroundStyle(.secondary)
+                }
+                ForEach(model.snapshot.systemExtensions) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.bundleIdentifier ?? "Идентификатор недоступен").font(.subheadline.weight(.medium)).textSelection(.enabled)
+                        HStack {
+                            statusPill(systemExtensionStateLabel(item.status), color: systemExtensionColor(item.status))
+                            if let version = item.version { Text("Версия \(version)").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        DisclosureGroup("Технические сведения") { Text(item.rawLine).font(.caption.monospaced()).textSelection(.enabled) }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
         }
     }
 
@@ -407,6 +424,19 @@ struct MainView: View {
         case "launchctl runtime": "Список служб macOS"
         default: source
         }
+    }
+
+    private func systemExtensionStateLabel(_ state: String) -> String {
+        if state.localizedCaseInsensitiveContains("activated") && state.localizedCaseInsensitiveContains("enabled") { return "Включено" }
+        if state.localizedCaseInsensitiveContains("waiting") { return "Ожидает действия или перезапуска" }
+        if state.localizedCaseInsensitiveContains("terminated") { return "Остановлено" }
+        return state
+    }
+
+    private func systemExtensionColor(_ state: String) -> Color {
+        if state.localizedCaseInsensitiveContains("activated") && state.localizedCaseInsensitiveContains("enabled") { return .green }
+        if state.localizedCaseInsensitiveContains("waiting") { return .orange }
+        return .secondary
     }
 
     private func severityLabel(_ severity: Severity) -> String {

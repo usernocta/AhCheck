@@ -45,11 +45,16 @@ final class AppModel: ObservableObject {
                 Diagnostic(title: "Не найден исполняемый файл расширения", severity: .error, component: "KEXTs", explanation: "В пакете не найден исполняемый файл по пути, указанному в его Info.plist.", evidence: "\(kext.name): \(kext.path)", possibleCause: "Пакет может быть неполным или собранным в другом формате.", recommendation: "Сверьте пакет с доверенным релизом, прежде чем заменять или удалять его.", confidence: "High")
             }
             await MainActor.run { self?.scanProgress = 0.3; self?.scanStage = "Проверяем системные службы" }
+            let systemExtensionResult = SystemExtensionInspector().scan()
+            result.systemExtensions = systemExtensionResult.extensions
+            result.diagnostics += systemExtensionResult.diagnostics
+            guard !Task.isCancelled else { await self?.finishCancelledScan(scanID); return }
+            await MainActor.run { self?.scanProgress = 0.4; self?.scanStage = "Проверяем системные службы" }
             let serviceResult = ServiceInspector().scan()
             guard !Task.isCancelled else { await self?.finishCancelledScan(scanID); return }
             result.services = serviceResult.services
             result.diagnostics += serviceResult.diagnostics
-            await MainActor.run { self?.scanProgress = 0.55; self?.scanStage = "Собираем сведения об оборудовании" }
+            await MainActor.run { self?.scanProgress = 0.62; self?.scanStage = "Собираем сведения об оборудовании" }
             result.hardware = HardwareInspector().scan()
             guard !Task.isCancelled else { await self?.finishCancelledScan(scanID); return }
             if result.hardware.model == "Unknown" && result.hardware.chip == "Unknown" {

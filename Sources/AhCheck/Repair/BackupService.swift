@@ -8,6 +8,13 @@ struct BackupResult {
 }
 
 enum BackupService {
+    private final class EnumerationError: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Error?
+        func set(_ error: Error) { lock.lock(); value = error; lock.unlock() }
+        func get() -> Error? { lock.lock(); defer { lock.unlock() }; return value }
+    }
+
     static func createBackup(source: URL, destinationParent: URL, logDirectory: URL, date: Date = Date()) throws -> BackupResult {
         let fileManager = FileManager.default
         let formatter = DateFormatter()
@@ -15,14 +22,14 @@ enum BackupService {
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let backupURL = destinationParent.appendingPathComponent("AhCheck-EFI-Backup-\(formatter.string(from: date))", isDirectory: true)
         guard !fileManager.fileExists(atPath: backupURL.path) else {
-            throw NSError(domain: "AhCheck.Backup", code: 1, userInfo: [NSLocalizedDescriptionKey: "A backup folder with this timestamp already exists."])
+            throw NSError(domain: "AhCheck.Backup", code: 1, userInfo: [NSLocalizedDescriptionKey: "Папка резервной копии с таким временем уже существует."])
         }
 
         try fileManager.copyItem(at: source, to: backupURL)
         let sourceInventory = try inventory(of: source)
         let backupInventory = try inventory(of: backupURL)
         guard sourceInventory == backupInventory else {
-            throw NSError(domain: "AhCheck.Backup", code: 2, userInfo: [NSLocalizedDescriptionKey: "The copied file list or file sizes do not match the selected source. The original was not changed; keep or remove the incomplete backup after review."])
+            throw NSError(domain: "AhCheck.Backup", code: 2, userInfo: [NSLocalizedDescriptionKey: "Список файлов или их размеры в копии не совпадают с источником. Исходная EFI не изменена; проверьте неполную копию перед удалением."])
         }
 
         let logURL = logDirectory.appendingPathComponent("repair-operations.log")
@@ -46,8 +53,9 @@ enum BackupService {
 
     private static func inventory(of directory: URL) throws -> [String: Int] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
-        guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in false }) else {
-            throw NSError(domain: "AhCheck.Backup", code: 3, userInfo: [NSLocalizedDescriptionKey: "Could not read all files in the selected folder."])
+        let enumerationError = EnumerationError()
+        guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: keys, options: [], errorHandler: { _, error in enumerationError.set(error); return false }) else {
+            throw NSError(domain: "AhCheck.Backup", code: 3, userInfo: [NSLocalizedDescriptionKey: "Не удалось прочитать все файлы в выбранной папке."])
         }
         var result: [String: Int] = [:]
         for case let fileURL as URL in enumerator {
@@ -56,11 +64,12 @@ enum BackupService {
             let rootComponents = directory.resolvingSymlinksInPath().standardizedFileURL.pathComponents
             let fileComponents = fileURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
             guard fileComponents.starts(with: rootComponents) else {
-                throw NSError(domain: "AhCheck.Backup", code: 4, userInfo: [NSLocalizedDescriptionKey: "A file resolved outside the selected folder; the backup could not be verified."])
+                throw NSError(domain: "AhCheck.Backup", code: 4, userInfo: [NSLocalizedDescriptionKey: "Один из файлов указывает за пределы выбранной папки; копию не удалось проверить."])
             }
             let relative = fileComponents.dropFirst(rootComponents.count).joined(separator: "/")
             result[relative] = values.fileSize ?? -1
         }
+        if let error = enumerationError.get() { throw error }
         return result
     }
 }
