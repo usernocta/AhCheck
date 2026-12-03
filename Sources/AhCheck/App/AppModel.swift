@@ -40,9 +40,9 @@ final class AppModel: ObservableObject {
             guard !Task.isCancelled else { await self?.finishCancelledScan(scanID); return }
             var result = ScanSnapshot()
             result.kexts = kextResult.0
-            result.scanErrors += kextResult.1
+            result.diagnostics += kextResult.1
             result.diagnostics += kextResult.0.filter { $0.executableAvailable == false }.map { kext in
-                Diagnostic(title: "Не найден исполняемый файл расширения", severity: .error, component: "KEXTs", explanation: "В пакете не найден исполняемый файл по пути, указанному в его Info.plist.", evidence: "\(kext.name): \(kext.path)", possibleCause: "Пакет может быть неполным или собранным в другом формате.", recommendation: "Сверьте пакет с доверенным релизом, прежде чем заменять или удалять его.", confidence: "High")
+                Diagnostic(title: "Расширение «\(kext.name)» не может загрузить свою программу", severity: .error, component: "KEXTs", explanation: "Пакет «\(kext.name)» найден, но исполняемый файл, объявленный в его Info.plist, отсутствует. macOS не сможет загрузить это расширение из текущей копии.", evidence: "Пакет: \(kext.path)", possibleCause: "Пакет мог скопироваться не полностью, либо его файлы не соответствуют Info.plist.", recommendation: "Если это расширение нужно вашему устройству, переустановите его из доверенного релиза и ещё раз проверьте EFI. Не удаляйте другие расширения наугад.", confidence: "High")
             }
             await MainActor.run { self?.scanProgress = 0.3; self?.scanStage = "Проверяем системные службы" }
             let systemExtensionResult = SystemExtensionInspector().scan()
@@ -70,9 +70,6 @@ final class AppModel: ObservableObject {
             guard !Task.isCancelled else { await self?.finishCancelledScan(scanID); return }
             if result.kexts.isEmpty {
                 result.diagnostics.append(Diagnostic(title: "Расширения ядра не найдены", severity: .info, component: "KEXTs", explanation: "В доступных папках не обнаружены пакеты расширений.", evidence: "/Library/Extensions и /System/Library/Extensions", possibleCause: "Система могла ограничить доступ к папкам или вернуть пустой результат.", recommendation: "Если ожидались другие данные, проверьте доступ AhCheck к диску в настройках конфиденциальности macOS.", confidence: "Medium"))
-            }
-            if !result.scanErrors.isEmpty {
-                result.diagnostics += result.scanErrors.map { Diagnostic(title: "Не удалось прочитать часть данных расширений", severity: .warning, component: "KEXTs", explanation: "Не удалось проверить один или несколько пакетов расширений.", evidence: $0, possibleCause: "Недостаточно прав или пакет неполный.", recommendation: "Проверьте доступ к файлу и содержимое пакета.", confidence: "High") }
             }
             result.scanCompleted = true
             await MainActor.run {

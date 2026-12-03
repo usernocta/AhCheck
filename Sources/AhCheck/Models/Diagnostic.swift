@@ -91,8 +91,6 @@ struct ScanSnapshot: Codable {
     var hardware = HardwareSummary()
     var openCorePath: String?
     var openCoreIssues: [String] = []
-    var scanErrors: [String] = []
-
     var loadedKextCount: Int { kexts.filter { $0.loaded == true }.count }
     var failedServiceCount: Int { services.filter { $0.state.hasPrefix("Exited (") || $0.state.hasPrefix("Failed (") }.count }
     var healthState: SystemHealthState {

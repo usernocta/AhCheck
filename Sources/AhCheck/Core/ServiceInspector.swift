@@ -40,11 +40,24 @@ struct ServiceInspector {
                 do {
                     object = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), options: [], format: nil)
                 } catch {
-                    diagnostics.append(Diagnostic(title: "Не удалось прочитать файл настроек службы", severity: .error, component: "Services", explanation: "macOS не смогла прочитать plist-файл launchd.", evidence: "\(url.path): \(error.localizedDescription)", possibleCause: "Файл мог повредиться или сохранён в неподдерживаемом формате.", recommendation: "Проверьте файл командой plutil -lint и при необходимости восстановите его из доверенного источника.", confidence: "High"))
+                    let fileName = url.lastPathComponent
+                    diagnostics.append(Diagnostic(
+                        title: "Не читаются настройки службы \(fileName)", severity: .error, component: "Services",
+                        explanation: "Файл \(fileName) не удалось разобрать, поэтому macOS не может использовать его настройки для запуска службы.",
+                        evidence: "\(url.path): \(error.localizedDescription)",
+                        possibleCause: "Файл может быть повреждён, неполностью записан или иметь неподдерживаемый формат.",
+                        recommendation: "Если это файл стороннего приложения, обновите или восстановите это приложение из официального источника. Не удаляйте системные plist вручную.", confidence: "High"
+                    ))
                     continue
                 }
                 guard let plist = object as? [String: Any] else {
-                    diagnostics.append(Diagnostic(title: "Необычная структура файла службы", severity: .warning, component: "Services", explanation: "Корневой объект plist не является словарём, как ожидает launchd.", evidence: url.path, possibleCause: "Возможно, этот файл не предназначен для launchd.", recommendation: "Проверьте содержимое файла и его формат.", confidence: "High"))
+                    diagnostics.append(Diagnostic(
+                        title: "Неподдерживаемая структура \(url.lastPathComponent)", severity: .warning, component: "Services",
+                        explanation: "Файл \(url.lastPathComponent) прочитан, но внутри нет словаря настроек, который ожидает launchd. Эту службу AhCheck не смогла проверить.",
+                        evidence: url.path,
+                        possibleCause: "Файл мог быть заменён или вообще не предназначен для launchd.",
+                        recommendation: "Проверьте, какому приложению принадлежит этот файл. Если это стороннее ПО, восстановите его из официального установщика.", confidence: "High"
+                    ))
                     continue
                 }
                 let label = plist["Label"] as? String ?? url.deletingPathExtension().lastPathComponent
@@ -60,7 +73,21 @@ struct ServiceInspector {
                 records[label] = ServiceRecord(identifier: label, pid: state?.pid, state: stateText, executablePath: executable, launchArguments: arguments, plistPath: url.path, source: source)
 
                 if executableMissing, let executable {
-                    diagnostics.append(Diagnostic(title: "Не найдена программа для службы", severity: .error, component: "Services", explanation: "Программа, указанная в файле настроек launchd, отсутствует по этому пути.", evidence: "\(label): \(executable) (\(url.path))", possibleCause: "Программа могла быть удалена не полностью или путь в настройках устарел.", recommendation: "Проверьте приложение и его plist перед переустановкой или изменением файлов.", confidence: "High"))
+                    diagnostics.append(Diagnostic(
+                        title: "Не запускается служба «\(label)»", severity: .error, component: "Services",
+                        explanation: "Для службы «\(label)» macOS настроена запускать программу \(executable), но такого файла сейчас нет. Поэтому именно эта фоновая служба не сможет стартовать.",
+                        evidence: "Настройки службы: \(url.path)",
+                        possibleCause: "Приложение могло быть удалено не полностью, перемещено или обновлено так, что путь в настройках устарел.",
+                        recommendation: "Если приложение ещё нужно, восстановите или переустановите его с официального источника. Если уже удалили — используйте его штатный деинсталлятор, чтобы убрать оставшуюся службу. Не удаляйте системные файлы вручную.", confidence: "High"
+                    ))
+                } else if let exitCode = state?.exitCode, exitCode != 0 {
+                    diagnostics.append(Diagnostic(
+                        title: "Последний запуск «\(label)» завершился с ошибкой", severity: .warning, component: "Services",
+                        explanation: "macOS сообщает, что последний запуск службы «\(label)» завершился с кодом \(exitCode). Это код последнего завершения, а не утверждение, что служба падает постоянно.",
+                        evidence: "Служба: \(label); код завершения: \(exitCode); настройки: \(url.path)",
+                        possibleCause: "Приложение могло завершиться из-за сбоя, отсутствующей зависимости или разовой ошибки.",
+                        recommendation: "Если связанное приложение работает нормально, можно ничего не менять. Если проблема повторяется, обновите приложение и отправьте его разработчику название службы и код \(exitCode).", confidence: "High"
+                    ))
                 }
             }
         }
@@ -73,6 +100,15 @@ struct ServiceInspector {
             else if let code = state.exitCode, code != 0 { stateText = "Exited (\(code))" }
             else { stateText = "Stopped / on-demand" }
             records[label] = ServiceRecord(identifier: label, pid: state.pid, state: stateText, executablePath: nil, launchArguments: [], plistPath: nil, source: "launchctl runtime")
+            if let exitCode = state.exitCode, exitCode != 0 {
+                diagnostics.append(Diagnostic(
+                    title: "Последний запуск «\(label)» завершился с ошибкой", severity: .warning, component: "Services",
+                    explanation: "В списке launchd обнаружена служба «\(label)» без доступного plist, а её последний код завершения — \(exitCode). Источник настроек в доступных папках не найден.",
+                    evidence: "Служба: \(label); код завершения: \(exitCode)",
+                    possibleCause: "Служба может управляться macOS или приложением из недоступной папки; код может относиться к разовому завершению.",
+                    recommendation: "Если связанное приложение не работает, откройте его и проверьте, повторяется ли проблема. Не пытайтесь удалять службу по одному коду завершения.", confidence: "Medium"
+                ))
+            }
         }
         return ServiceScanResult(services: records.values.sorted { $0.identifier.localizedCaseInsensitiveCompare($1.identifier) == .orderedAscending }, diagnostics: diagnostics)
     }
