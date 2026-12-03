@@ -22,7 +22,8 @@ Open `Package.swift` in Xcode to run the SwiftUI app from Xcode.
 
 - Enumerates KEXT bundles in `/Library/Extensions` and `/System/Library/Extensions`; optionally includes an EFI OpenCore Kexts directory.
 - Reads bundle identifiers, versions and executable presence; queries `kmutil showloaded` separately to identify observed loaded state.
-- Enumerates launch services through `launchctl list`. Stopped services are not treated as failures because many launch services are on-demand.
+- Enumerates launchd plists in system, global and current-user LaunchDaemons/LaunchAgents, and correlates labels with `launchctl list` runtime state.
+- Reports invalid plists, missing declared executables and non-zero launchctl exit states; stopped services remain labeled on-demand rather than failed.
 - Collects system profiler hardware data for CPU/model, graphics, displays, Wi-Fi, Bluetooth, audio and USB.
 - Checks an EFI `config.plist` parses and compares `Kernel -> Add` bundle paths with files in `EFI/OC/Kexts`.
 - Exports TXT, JSON or HTML diagnostic reports with identifier redaction enabled by default (MAC addresses, UUIDs and labeled serial values).

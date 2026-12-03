@@ -41,6 +41,14 @@ struct ServiceRecord: Identifiable, Codable {
     let pid: Int?
     let state: String
     let executablePath: String?
+    let launchArguments: [String]
+    let plistPath: String?
+    let source: String
+}
+
+struct ServiceScanResult {
+    let services: [ServiceRecord]
+    let diagnostics: [Diagnostic]
 }
 
 struct HardwareSummary: Codable {
@@ -69,7 +77,7 @@ struct ScanSnapshot: Codable {
     var scanErrors: [String] = []
 
     var loadedKextCount: Int { kexts.filter { $0.loaded == true }.count }
-    var failedServiceCount: Int { services.filter { $0.state.hasPrefix("Exited (") }.count }
+    var failedServiceCount: Int { services.filter { $0.state.hasPrefix("Exited (") || $0.state.hasPrefix("Failed (") }.count }
     var healthScore: Int? {
         guard !diagnostics.isEmpty else { return nil }
         let weights = diagnostics.reduce(0) { partial, item in

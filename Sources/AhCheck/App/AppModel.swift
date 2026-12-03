@@ -16,7 +16,9 @@ final class AppModel: ObservableObject {
             var result = ScanSnapshot()
             result.kexts = kextResult.0
             result.scanErrors += kextResult.1
-            result.services = ServiceInspector().scan()
+            let serviceResult = ServiceInspector().scan()
+            result.services = serviceResult.services
+            result.diagnostics += serviceResult.diagnostics
             result.hardware = HardwareInspector().scan()
             if let efi {
                 let oc = OpenCoreInspector().inspect(root: efi)

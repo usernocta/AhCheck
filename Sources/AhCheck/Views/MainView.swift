@@ -105,7 +105,16 @@ struct MainView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("launchctl enumeration shows service registration and running state. A stopped service may be on-demand; this scan does not label it failed without evidence.").font(.callout).foregroundStyle(.secondary)
             if model.snapshot.services.isEmpty { empty("No launch services returned.") }
-            ForEach(model.snapshot.services.prefix(400)) { service in card(service.identifier, icon: "gearshape.2") { valueRow("State", service.state); valueRow("PID", service.pid.map(String.init) ?? "—") } }
+            ForEach(model.snapshot.services.prefix(400)) { service in
+                card(service.identifier, icon: "gearshape.2") {
+                    valueRow("State", service.state)
+                    valueRow("Source", service.source)
+                    valueRow("PID", service.pid.map(String.init) ?? "—")
+                    if let executable = service.executablePath { valueRow("Executable", executable) }
+                    if let plistPath = service.plistPath { valueRow("Property list", plistPath) }
+                    if !service.launchArguments.isEmpty { valueRow("Arguments", service.launchArguments.joined(separator: " ")) }
+                }
+            }
         }
     }
 
