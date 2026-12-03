@@ -9,6 +9,13 @@ enum FindingStatus: String, Codable {
     case notLoaded = "Not Loaded", unknown = "Unknown", notApplicable = "Not Applicable"
 }
 
+enum SystemHealthState: String, Codable {
+    case needsAttention = "Needs attention"
+    case reviewRecommended = "Review recommended"
+    case noFindings = "No findings in completed checks"
+    case unknown = "Not scanned"
+}
+
 struct Diagnostic: Identifiable, Codable {
     var id = UUID()
     let title: String
@@ -28,7 +35,7 @@ struct KextRecord: Identifiable, Codable {
     let bundleIdentifier: String?
     let version: String?
     let path: String
-    let executableAvailable: Bool
+    let executableAvailable: Bool?
     let loaded: Bool?
     let source: String
     let architecture: String?
@@ -68,6 +75,7 @@ struct HardwareSummary: Codable {
 
 struct ScanSnapshot: Codable {
     var scannedAt = Date()
+    var scanCompleted = false
     var kexts: [KextRecord] = []
     var services: [ServiceRecord] = []
     var diagnostics: [Diagnostic] = []
@@ -78,11 +86,10 @@ struct ScanSnapshot: Codable {
 
     var loadedKextCount: Int { kexts.filter { $0.loaded == true }.count }
     var failedServiceCount: Int { services.filter { $0.state.hasPrefix("Exited (") || $0.state.hasPrefix("Failed (") }.count }
-    var healthScore: Int? {
-        guard !diagnostics.isEmpty else { return nil }
-        let weights = diagnostics.reduce(0) { partial, item in
-            partial + (item.severity == .critical ? 10 : item.severity == .error ? 5 : item.severity == .warning ? 2 : 0)
-        }
-        return max(0, 100 - weights)
+    var healthState: SystemHealthState {
+        guard scanCompleted else { return .unknown }
+        if diagnostics.contains(where: { $0.severity == .critical || $0.severity == .error }) { return .needsAttention }
+        if diagnostics.contains(where: { $0.severity == .warning }) { return .reviewRecommended }
+        return .noFindings
     }
 }

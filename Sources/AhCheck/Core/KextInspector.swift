@@ -12,6 +12,7 @@ struct KextInspector {
             do {
                 let entries = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
                 for bundle in entries where bundle.pathExtension == "kext" {
+                    if Task.isCancelled { return (records.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }, errors) }
                     let infoURL = bundle.appendingPathComponent("Contents/Info.plist")
                     guard let info = NSDictionary(contentsOf: infoURL) as? [String: Any] else {
                         errors.append("Could not read Info.plist: \(bundle.path)")
@@ -31,7 +32,7 @@ struct KextInspector {
                         bundleIdentifier: identifier,
                         version: info["CFBundleVersion"] as? String ?? info["CFBundleShortVersionString"] as? String,
                         path: bundle.path,
-                        executableAvailable: executableURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false,
+                        executableAvailable: executableURL.map { FileManager.default.fileExists(atPath: $0.path) },
                         loaded: loadedState,
                         source: source,
                         architecture: nil,

@@ -2,17 +2,24 @@ import XCTest
 @testable import AhCheck
 
 final class DiagnosticTests: XCTestCase {
-    func testHealthScoreIsUnknownWithoutDiagnosticEvidence() {
-        XCTAssertNil(ScanSnapshot().healthScore)
+    func testHealthStateIsUnknownUntilScanCompletes() {
+        XCTAssertEqual(ScanSnapshot().healthState, .unknown)
     }
 
-    func testHealthScoreUsesFindingSeverity() {
+    func testHealthStateUsesFindingSeverity() {
         var snapshot = ScanSnapshot()
+        snapshot.scanCompleted = true
         snapshot.diagnostics = [
             Diagnostic(title: "Observed warning", severity: .warning, component: "Test", explanation: "Evidence exists", evidence: "fixture", possibleCause: "unknown", recommendation: "review", confidence: "High"),
             Diagnostic(title: "Observed error", severity: .error, component: "Test", explanation: "Evidence exists", evidence: "fixture", possibleCause: "unknown", recommendation: "review", confidence: "High")
         ]
-        XCTAssertEqual(snapshot.healthScore, 93)
+        XCTAssertEqual(snapshot.healthState, .needsAttention)
+    }
+
+    func testCompletedScanWithoutFindingsDoesNotInventAProblem() {
+        var snapshot = ScanSnapshot()
+        snapshot.scanCompleted = true
+        XCTAssertEqual(snapshot.healthState, .noFindings)
     }
 
     func testSnapshotCanBeSerializedToJSON() throws {

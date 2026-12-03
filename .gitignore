@@ -11,3 +11,4 @@ xcuserdata/
 *.cer
 *.ipa
 *.app
+dist/

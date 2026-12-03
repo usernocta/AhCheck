@@ -28,21 +28,23 @@ struct ServiceInspector {
         var records: [String: ServiceRecord] = [:]
         var diagnostics: [Diagnostic] = []
         if status != 0 {
-            diagnostics.append(Diagnostic(title: "launchctl service list is unavailable", severity: .warning, component: "Services", explanation: "Runtime service state could not be queried.", evidence: "launchctl list exited with status \(status)", possibleCause: "The current process may not have access to the launchd domain.", recommendation: "Review the service plist inventory; runtime state remains unknown until launchctl is accessible.", confidence: "High"))
+            diagnostics.append(Diagnostic(title: "Не удалось получить состояние служб macOS", severity: .warning, component: "Services", explanation: "Не удалось запросить список работающих служб.", evidence: "Команда launchctl list завершилась с кодом \(status)", possibleCause: "У процесса может не быть доступа к нужному домену launchd.", recommendation: "Состояние служб останется неизвестным; можно проверить сами файлы настроек.", confidence: "High"))
         }
 
         for (root, source) in roots where FileManager.default.fileExists(atPath: root.path) {
+            if Task.isCancelled { break }
             guard let urls = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
             for url in urls where url.pathExtension == "plist" {
+                if Task.isCancelled { break }
                 let object: Any
                 do {
                     object = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), options: [], format: nil)
                 } catch {
-                    diagnostics.append(Diagnostic(title: "Invalid launch service property list", severity: .error, component: "Services", explanation: "The launchd property list could not be parsed.", evidence: "\(url.path): \(error.localizedDescription)", possibleCause: "The plist may be damaged or may not use a valid property list format.", recommendation: "Inspect the file with plutil -lint and restore it from its trusted source if needed.", confidence: "High"))
+                    diagnostics.append(Diagnostic(title: "Не удалось прочитать файл настроек службы", severity: .error, component: "Services", explanation: "macOS не смогла прочитать plist-файл launchd.", evidence: "\(url.path): \(error.localizedDescription)", possibleCause: "Файл мог повредиться или сохранён в неподдерживаемом формате.", recommendation: "Проверьте файл командой plutil -lint и при необходимости восстановите его из доверенного источника.", confidence: "High"))
                     continue
                 }
                 guard let plist = object as? [String: Any] else {
-                    diagnostics.append(Diagnostic(title: "Unexpected launch service structure", severity: .warning, component: "Services", explanation: "The launchd property list root is not a dictionary.", evidence: url.path, possibleCause: "The file may not be a launchd plist.", recommendation: "Verify the file contents and launchd format.", confidence: "High"))
+                    diagnostics.append(Diagnostic(title: "Необычная структура файла службы", severity: .warning, component: "Services", explanation: "Корневой объект plist не является словарём, как ожидает launchd.", evidence: url.path, possibleCause: "Возможно, этот файл не предназначен для launchd.", recommendation: "Проверьте содержимое файла и его формат.", confidence: "High"))
                     continue
                 }
                 let label = plist["Label"] as? String ?? url.deletingPathExtension().lastPathComponent
@@ -58,7 +60,7 @@ struct ServiceInspector {
                 records[label] = ServiceRecord(identifier: label, pid: state?.pid, state: stateText, executablePath: executable, launchArguments: arguments, plistPath: url.path, source: source)
 
                 if executableMissing, let executable {
-                    diagnostics.append(Diagnostic(title: "Launch service executable is missing", severity: .error, component: "Services", explanation: "The executable declared by this launchd plist does not exist.", evidence: "\(label): \(executable) (\(url.path))", possibleCause: "The service may be partially uninstalled or its path may be outdated.", recommendation: "Verify the plist and application package before reinstalling or changing files.", confidence: "High"))
+                    diagnostics.append(Diagnostic(title: "Не найдена программа для службы", severity: .error, component: "Services", explanation: "Программа, указанная в файле настроек launchd, отсутствует по этому пути.", evidence: "\(label): \(executable) (\(url.path))", possibleCause: "Программа могла быть удалена не полностью или путь в настройках устарел.", recommendation: "Проверьте приложение и его plist перед переустановкой или изменением файлов.", confidence: "High"))
                 }
             }
         }

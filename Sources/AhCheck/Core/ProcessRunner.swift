@@ -1,18 +1,54 @@
 import Foundation
 
 enum ProcessRunner {
-    static func run(_ executable: String, _ arguments: [String]) -> (String, Int32) {
+    private final class PipeCapture: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = Data()
+
+        func read(_ handle: FileHandle) {
+            let data = handle.readDataToEndOfFile()
+            lock.lock()
+            value = data
+            lock.unlock()
+        }
+
+        func string() -> String {
+            lock.lock()
+            let data = value
+            lock.unlock()
+            return String(decoding: data, as: UTF8.self)
+        }
+    }
+
+    static func run(_ executable: String, _ arguments: [String], mergeStandardError: Bool = true) -> (String, Int32) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
+        let outputPipe = Pipe()
+        let errorPipe = Pipe()
+        let outputCapture = PipeCapture()
+        let errorCapture = PipeCapture()
+        process.standardOutput = outputPipe
+        process.standardError = errorPipe
         do {
             try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let readers = DispatchGroup()
+            readers.enter()
+            DispatchQueue.global(qos: .utility).async {
+                outputCapture.read(outputPipe.fileHandleForReading)
+                readers.leave()
+            }
+            readers.enter()
+            DispatchQueue.global(qos: .utility).async {
+                errorCapture.read(errorPipe.fileHandleForReading)
+                readers.leave()
+            }
             process.waitUntilExit()
-            return (String(decoding: data, as: UTF8.self), process.terminationStatus)
+            readers.wait()
+            let output = outputCapture.string()
+            let error = errorCapture.string()
+            let combined = mergeStandardError && !error.isEmpty ? output + "\n" + error : output
+            return (combined, process.terminationStatus)
         } catch {
             return ("", -1)
         }
