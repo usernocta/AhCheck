@@ -7,5 +7,6 @@ struct AhCheckApp: App {
         WindowGroup {
             MainView().environmentObject(model).frame(minWidth: 980, minHeight: 680)
         }
+        .windowStyle(.titleBar)
     }
 }

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Keeps the standard macOS window controls available when SwiftUI installs the split view.
-private struct WindowControlsRestorer: NSViewRepresentable {
+struct WindowControlsRestorer: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
         DispatchQueue.main.async { restoreControls(in: view.window) }

@@ -1,11 +1,11 @@
-Warning: truncated output (original token count: 8041)
-Total output lines: 495
-
+import AppKit
 import SwiftUI
 
 struct MainView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showBackupConfirmation = false
+    @State private var includeSystemKexts = false
+    @AppStorage("AhCheck.appearanceMode") private var appearanceMode = "system"
     private let sections = ["Главная", "Расширения", "Службы", "Оборудование", "OpenCore", "Рекомендации", "Резервная копия", "Помощь"]
 
     var body: some View {
@@ -52,7 +52,8 @@ struct MainView: View {
             }
             .background(Color(nsColor: .windowBackgroundColor))
         }
-        .preferredColorScheme(nil)
+        .preferredColorScheme(selectedColorScheme)
+        .tint(selectedTint)
         .alert("Не удалось выполнить действие", isPresented: Binding(
             get: { model.alertMessage != nil },
             set: { if !$0 { model.alertMessage = nil } }
@@ -65,7 +66,8 @@ struct MainView: View {
         } message: {
             Text("AhCheck скопирует выбранную EFI-папку в указанное вами место, сравнит список файлов и размеры и запишет результат в локальный журнал. Исходная EFI останется без изменений. Копия может содержать серийные номера и другие идентификаторы.")
         }
-        .task { if !model.snapshot.scanCompleted { model.scan() } }
+        .task { model.initialize() }
+        .background(WindowControlsRestorer())
     }
 
     private var header: some View {
@@ -84,6 +86,16 @@ struct MainView: View {
                 Button("Сохранить отчёт как HTML") { model.exportReport(format: "html") }
             } label: {
                 Label("Отчёт", systemImage: "square.and.arrow.up").labelStyle(.titleAndIcon)
+            }
+            .menuStyle(.borderlessButton)
+            Menu {
+                Picker("Тема приложения", selection: $appearanceMode) {
+                    Text("Как в macOS").tag("system")
+                    Text("Светлая").tag("light")
+                    Text("Тёмная").tag("dark")
+                }
+            } label: {
+                Label("Тема", systemImage: appearanceMode == "light" ? "sun.max" : appearanceMode == "dark" ? "moon" : "circle.lefthalf.filled")
             }
             .menuStyle(.borderlessButton)
             Button("Выбрать EFI…") { model.chooseEFI() }.buttonStyle(.bordered)
@@ -139,6 +151,7 @@ struct MainView: View {
             }
             Text("Последняя проверка: \(model.snapshot.scannedAt.formatted(date: .abbreviated, time: .shortened)). Наличие расширения само по себе не доказывает, что устройство работает.")
                 .font(.footnote).foregroundStyle(.secondary)
+            Text(model.profileMessage).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
         }
     }
 
@@ -163,7 +176,218 @@ struct MainView: View {
         case .unknown: return "Проверка ещё не запускалась"
         case .noFindings: return "Замечаний в проверенных разделах нет"
         case .reviewRecommended: return "Есть пункты для проверки"
-        case .needsAttention: return "Найдены проблемы, требующие …3041 tokens truncated…любыми ручными изменениями OpenCore сохраните исходную EFI. AhCheck только создаёт проверенную копию и не меняет выбранный источник.")
+        case .needsAttention: return "Найдены проблемы, требующие внимания"
+        }
+    }
+
+    private var healthDescription: String {
+        if model.isScanning { return "Собираем системные сведения. Можно остановить проверку кнопкой «Отменить»." }
+        switch model.snapshot.healthState {
+        case .unknown: return "Нажмите «Проверить», чтобы собрать данные об этой системе."
+        case .noFindings: return "Это не гарантирует работу каждого устройства. Проверка не меняет настройки и файлы."
+        case .reviewRecommended: return "Откройте рекомендации, чтобы посмотреть факты и возможные причины."
+        case .needsAttention: return "Откройте рекомендации: там указано, что именно найдено и где это проверить."
+        }
+    }
+
+    private var healthColor: Color {
+        switch model.snapshot.healthState {
+        case .unknown: .secondary
+        case .noFindings: .green
+        case .reviewRecommended: .orange
+        case .needsAttention: .red
+        }
+    }
+
+    private var healthIcon: String {
+        switch model.snapshot.healthState {
+        case .unknown: "questionmark.circle"
+        case .noFindings: "checkmark.circle"
+        case .reviewRecommended: "exclamationmark.triangle"
+        case .needsAttention: "xmark.octagon"
+        }
+    }
+
+    private var actionableFindingCount: Int {
+        model.snapshot.diagnostics.filter { $0.severity == .critical || $0.severity == .error || $0.severity == .warning }.count
+    }
+
+    private var selectedColorScheme: ColorScheme? {
+        switch appearanceMode {
+        case "light": .light
+        case "dark": .dark
+        default: nil
+        }
+    }
+
+    private var selectedTint: Color {
+        switch appearanceMode {
+        case "light": Color(red: 0.18, green: 0.44, blue: 0.37)
+        case "dark": Color(red: 0.43, green: 0.78, blue: 0.69)
+        default: Color.accentColor
+        }
+    }
+
+    private var systemKextCount: Int { model.filteredKexts.filter { $0.source == "System" }.count }
+
+    private var visibleKexts: [KextRecord] {
+        includeSystemKexts ? model.filteredKexts : model.filteredKexts.filter { $0.source != "System" }
+    }
+
+    private var incompatibleKextCount: Int {
+        model.filteredKexts.filter { item in
+            guard item.source != "System" else { return false }
+            if case .incompatible = item.applicability(on: model.snapshot.hardware.cpuArchitecture) { return true }
+            return false
+        }.count
+    }
+
+    private func applicabilityColor(_ assessment: DriverApplicability) -> Color {
+        switch assessment {
+        case .systemComponent, .loaded: .green
+        case .incompatible: .orange
+        case .architectureCompatible: .blue
+        case .undetermined: .secondary
+        }
+    }
+
+    private var kextList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("AhCheck отделяет системные компоненты macOS от сторонних пакетов. «Загружен» подтверждает только то, что macOS сообщает о драйвере; совместимость по архитектуре сама по себе не доказывает, что он нужен устройству.")
+                .font(.callout).foregroundStyle(.secondary)
+            searchField(placeholder: "Найти расширение по названию или идентификатору")
+            Toggle("Показывать системные компоненты macOS (\(systemKextCount))", isOn: $includeSystemKexts)
+                .toggleStyle(.switch).font(.callout)
+            if incompatibleKextCount > 0 {
+                Label("Не подходят архитектуре этого Mac: \(incompatibleKextCount). Подробности и безопасные шаги — в рекомендациях.", systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange)
+            }
+            if visibleKexts.isEmpty { empty(model.snapshot.kexts.isEmpty ? "Расширения не найдены. Проверьте запуск сканирования и доступ к диску." : "По этому запросу ничего не найдено в выбранной категории.") }
+            ForEach(visibleKexts.prefix(250)) { item in
+                card(item.name, icon: "puzzlepiece.extension") {
+                    let assessment = item.applicability(on: model.snapshot.hardware.cpuArchitecture)
+                    HStack {
+                        statusPill(item.loaded.map { $0 ? "Загружено" : "Не загружено" } ?? "Статус неизвестен", color: item.loaded == true ? .green : item.loaded == false ? .secondary : .orange)
+                        statusPill(assessment.title, color: applicabilityColor(assessment))
+                    }
+                    valueRow("Версия", item.version ?? "Не указана")
+                    valueRow("Источник", kextSourceLabel(item.source))
+                    if let architecture = item.architecture { valueRow("Архитектура бинарного файла", architecture) }
+                    valueRow("Исполняемый файл", item.executableAvailable.map { $0 ? "На месте" : "Не найден" } ?? "Не указан")
+                    valueRow("Подпись", item.signature ?? "Неизвестно")
+                    DisclosureGroup("Технические сведения") {
+                        valueRow("ID расширения", item.bundleIdentifier ?? "Не указан")
+                        valueRow("Путь", item.path)
+                    }
+                }
+            }
+            if visibleKexts.count > 250 { Text("Показаны первые 250 результатов. Уточните поиск.").font(.caption).foregroundStyle(.secondary) }
+            card("Расширения macOS", icon: "puzzlepiece.extension.fill") {
+                Text("Это отдельный тип системных расширений. Их состояние показано отдельно от KEXT.").font(.callout).foregroundStyle(.secondary)
+                if model.snapshot.systemExtensions.isEmpty {
+                    Text("macOS не сообщила установленные System Extensions.").foregroundStyle(.secondary)
+                }
+                ForEach(model.snapshot.systemExtensions) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.bundleIdentifier ?? "Идентификатор недоступен").font(.subheadline.weight(.medium)).textSelection(.enabled)
+                        HStack {
+                            statusPill(systemExtensionStateLabel(item.status), color: systemExtensionColor(item.status))
+                            if let version = item.version { Text("Версия \(version)").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        DisclosureGroup("Технические сведения") { Text(item.rawLine).font(.caption.monospaced()).textSelection(.enabled) }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    private var serviceList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Остановленная служба часто запускается только по запросу. Ошибкой она считается только при найденном свидетельстве сбоя.")
+                .font(.callout).foregroundStyle(.secondary)
+            searchField(placeholder: "Найти службу по названию")
+            if model.filteredServices.isEmpty { empty(model.snapshot.services.isEmpty ? "Службы не найдены. Запустите проверку." : "По этому запросу ничего не найдено.") }
+            ForEach(model.filteredServices.prefix(250)) { service in
+                card(service.identifier, icon: "gearshape.2") {
+                    statusPill(serviceStateLabel(service.state), color: service.state.hasPrefix("Failed") || service.state.hasPrefix("Exited") ? .red : service.pid == nil ? .secondary : .green)
+                    valueRow("Откуда получены данные", serviceSourceLabel(service.source))
+                    if let pid = service.pid { valueRow("Процесс", "PID \(pid)") }
+                    if let executable = service.executablePath { valueRow("Файл программы", executable) }
+                    DisclosureGroup("Подробнее") {
+                        if let plistPath = service.plistPath { valueRow("Файл настроек", plistPath) }
+                        if !service.launchArguments.isEmpty { valueRow("Параметры запуска", service.launchArguments.joined(separator: " ")) }
+                    }
+                }
+            }
+            if model.filteredServices.count > 250 { Text("Показаны первые 250 результатов. Уточните поиск.").font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+
+    private var hardwareView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Здесь показано, что macOS обнаружила. AhCheck не заявляет об ускорении или работе устройства без соответствующих данных.")
+                .font(.callout).foregroundStyle(.secondary)
+            card("Графика и мониторы", icon: "display") {
+                ForEach(Array(model.snapshot.hardware.graphics.enumerated()), id: \.offset) { _, item in valueRow("Видеокарта", item) }
+                ForEach(Array(model.snapshot.hardware.displays.enumerated()), id: \.offset) { _, item in valueRow("Монитор", item) }
+                if model.snapshot.hardware.graphics.isEmpty && model.snapshot.hardware.displays.isEmpty { Text("Данные о графике не получены.").foregroundStyle(.secondary) }
+            }
+            ForEach([("Wi-Fi", model.snapshot.hardware.wifi), ("Bluetooth", model.snapshot.hardware.bluetooth), ("Звук", model.snapshot.hardware.audio), ("USB", model.snapshot.hardware.usb)], id: \.0) { name, detail in
+                card(name, icon: "antenna.radiowaves.left.and.right") {
+                    if detail == "Not inspected" || detail == "No inventory data returned" { Text("Данные не получены.").foregroundStyle(.secondary) }
+                    else if detail == "Inventory returned without readable device details" { Text("macOS не сообщила название устройства.").foregroundStyle(.secondary) }
+                    else { Text(detail).font(.caption.monospaced()).textSelection(.enabled).lineLimit(8) }
+                }
+            }
+        }
+    }
+
+    private var openCoreView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            card("Проверка EFI", icon: "externaldrive") {
+                Text(model.snapshot.openCorePath ?? "Выберите смонтированный EFI-раздел, чтобы сверить файлы и config.plist.")
+                    .foregroundStyle(.secondary).textSelection(.enabled)
+                Text("Проверяются записи KEXT, порядок зависимостей, файлы ACPI и UEFI-драйверы. Ничего не исправляется автоматически.")
+                    .font(.callout)
+            }
+            if model.snapshot.openCoreIssues.isEmpty {
+                empty(model.snapshot.openCorePath == nil ? "EFI ещё не выбрана." : "В проверенных разделах несовпадений не найдено.")
+            }
+            ForEach(model.snapshot.openCoreIssues, id: \.self) { issue in card(issue, icon: "exclamationmark.triangle") { Text("Проверьте этот пункт в редакторе OpenCore перед изменением EFI.").foregroundStyle(.secondary) } }
+        }
+    }
+
+    private var diagnosticsView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("В карточке указано, какая именно служба или программа затронута, что macOS сообщила и как безопасно проверить причину.")
+                .font(.callout).foregroundStyle(.secondary)
+            if model.snapshot.diagnostics.isEmpty { empty(model.snapshot.scanCompleted ? "Проверенные разделы без замечаний." : "Сначала запустите проверку.") }
+            ForEach(model.snapshot.diagnostics) { finding in
+                card(finding.title, icon: icon(for: finding.severity)) {
+                    statusPill(severityLabel(finding.severity), color: findingColor(finding.severity))
+                    Text(finding.explanation).font(.callout)
+                    valueRow("Что именно", finding.evidence)
+                    valueRow("Почему могло случиться", finding.possibleCause)
+                    valueRow("Что можно сделать", finding.recommendation)
+                    DisclosureGroup("Показать технические сведения") {
+                        valueRow("Компонент", finding.component)
+                        valueRow("Уверенность", finding.confidence)
+                        valueRow("Время", finding.date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+            }
+            if !model.snapshot.diagnostics.isEmpty {
+                Text("AhCheck не применяет эти рекомендации к системе. Проверьте их перед любыми изменениями.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var backupView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            card("Резервная копия EFI", icon: "externaldrive.badge.timemachine") {
+                Text("Перед любыми ручными изменениями OpenCore сохраните исходную EFI. AhCheck только создаёт проверенную копию и не меняет выбранный источник.")
                     .font(.callout)
                 valueRow("Выбранная папка", model.selectedEFIRoot?.path ?? "EFI ещё не выбрана")
                 if model.isBackingUp { ProgressView("Создаём и проверяем копию…") }
@@ -189,6 +413,15 @@ struct MainView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Полезные страницы для проверки совместимости и поиска помощи. Перед публикацией отчёта скройте серийные номера, UUID, MAC-адреса и содержимое личной EFI.")
                 .font(.callout).foregroundStyle(.secondary)
+            card("Локальный профиль этого Mac", icon: "internaldrive") {
+                Text("После первого полного скана AhCheck сохраняет результаты и контрольную сумму конфигурации локально. При следующих запусках профиль загружается сразу; полный скан запускается, только если изменилось оборудование, системная версия, список загруженных расширений или состав установленных пакетов.")
+                    .font(.callout)
+                valueRow("Файл профиля", "~/Library/Application Support/AhCheck/system-profile.json")
+                Text("Профиль не отправляется в интернет. Системные драйверы macOS отделены от сторонних пакетов; AhCheck не удаляет и не отключает их автоматически.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Показать профиль в Finder") { NSWorkspace.shared.activateFileViewerSelecting([ProfileStore.profileURL]) }
+                    .buttonStyle(.link).disabled(!FileManager.default.fileExists(atPath: ProfileStore.profileURL.path))
+            }
             card("NullMoth на GitHub", icon: "chevron.left.forwardslash.chevron.right") {
                 Text("Исходный код и проекты NullMoth.").font(.callout).foregroundStyle(.secondary)
                 Link(destination: URL(string: "https://github.com/nullmoth")!) {

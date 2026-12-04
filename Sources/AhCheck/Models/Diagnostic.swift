@@ -73,6 +73,7 @@ struct HardwareSummary: Codable {
     var memory: String = "Unknown"
     var macOS: String = ProcessInfo.processInfo.operatingSystemVersionString
     var cpuCores: Int = ProcessInfo.processInfo.processorCount
+    var cpuArchitecture: String = "Unknown"
     var graphics: [String] = []
     var displays: [String] = []
     var wifi: String = "Not inspected"

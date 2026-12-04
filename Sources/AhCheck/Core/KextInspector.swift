@@ -7,6 +7,7 @@ struct KextInspector {
         let loadedText: String? = loadedExitCode == 0 && !loadedOutput.isEmpty ? loadedOutput : nil
         var records: [KextRecord] = []
         var diagnostics: [Diagnostic] = []
+        var protectedPackages: [String] = []
         for root in roots {
             guard FileManager.default.fileExists(atPath: root.path) else { continue }
             do {
@@ -19,12 +20,14 @@ struct KextInspector {
                         let data = try Data(contentsOf: infoURL)
                         let object = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
                         guard let dictionary = object as? [String: Any] else {
-                            diagnostics.append(unreadableInfoDiagnostic(bundle: bundle, infoURL: infoURL, reason: "Файл прочитан, но его корневой объект не является словарём."))
+                            if bundle.path.hasPrefix("/System/Library/") { protectedPackages.append(bundle.lastPathComponent) }
+                            else { diagnostics.append(unreadableInfoDiagnostic(bundle: bundle, infoURL: infoURL, reason: "Файл прочитан, но его корневой объект не является словарём.")) }
                             continue
                         }
                         info = dictionary
                     } catch {
-                        diagnostics.append(unreadableInfoDiagnostic(bundle: bundle, infoURL: infoURL, reason: error.localizedDescription))
+                        if bundle.path.hasPrefix("/System/Library/") { protectedPackages.append(bundle.lastPathComponent) }
+                        else { diagnostics.append(unreadableInfoDiagnostic(bundle: bundle, infoURL: infoURL, reason: error.localizedDescription)) }
                         continue
                     }
                     let identifier = info["CFBundleIdentifier"] as? String
@@ -35,7 +38,21 @@ struct KextInspector {
                         return evidence.contains { output.range(of: "(?<![A-Za-z0-9._-])\(NSRegularExpression.escapedPattern(for: $0))(?![A-Za-z0-9._-])", options: .regularExpression) != nil }
                     }
                     let source = root.path.contains("System/Library") ? "System" : root.path.contains("EFI") ? "EFI" : "Library"
-                    let signature = ProcessRunner.run("/usr/bin/codesign", ["-dv", "--verbose=2", bundle.path]).0
+                    let architecture: String?
+                    let signature: String
+                    if source == "System" {
+                        architecture = nil
+                        signature = "Apple system component"
+                    } else {
+                        if let executableURL, FileManager.default.fileExists(atPath: executableURL.path) {
+                            let (architectures, status) = ProcessRunner.run("/usr/bin/lipo", ["-archs", executableURL.path])
+                            architecture = status == 0 ? architectures.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+                        } else {
+                            architecture = nil
+                        }
+                        let signatureOutput = ProcessRunner.run("/usr/bin/codesign", ["-dv", "--verbose=2", bundle.path]).0
+                        signature = signatureOutput.contains("Authority=") ? "Signed" : (signatureOutput.isEmpty ? "Unknown" : "Unsigned or ad-hoc")
+                    }
                     records.append(KextRecord(
                         name: bundle.deletingPathExtension().lastPathComponent,
                         bundleIdentifier: identifier,
@@ -44,8 +61,8 @@ struct KextInspector {
                         executableAvailable: executableURL.map { FileManager.default.fileExists(atPath: $0.path) },
                         loaded: loadedState,
                         source: source,
-                        architecture: nil,
-                        signature: signature.contains("Authority=") ? "Signed" : (signature.isEmpty ? "Unknown" : "Unsigned or ad-hoc")
+                        architecture: architecture,
+                        signature: signature
                     ))
                 }
             } catch {
@@ -63,6 +80,19 @@ struct KextInspector {
                     confidence: "High"
                 ))
             }
+        }
+        if !protectedPackages.isEmpty {
+            let names = protectedPackages.sorted().prefix(12).joined(separator: ", ")
+            diagnostics.append(Diagnostic(
+                title: "macOS скрыла сведения о системных драйверах",
+                severity: .info,
+                component: "KEXTs",
+                explanation: "Для \(protectedPackages.count) системных пакетов macOS не предоставила Info.plist. Это защищённые компоненты самой macOS, а не список сторонних драйверов, которые нужно удалить.",
+                evidence: "Примеры пакетов: \(names)",
+                possibleCause: "Системный том защищён, поэтому приложение не может читать часть файлов даже при успешной проверке.",
+                recommendation: "Эти пакеты не считаются несовместимыми или лишними. AhCheck исключила их из списка сторонних драйверов для оценки.",
+                confidence: "High"
+            ))
         }
         let uniqueDiagnostics = Dictionary(grouping: diagnostics, by: \.evidence).compactMap { $0.value.first }
         return (records.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }, uniqueDiagnostics)
@@ -83,5 +113,49 @@ struct KextInspector {
             recommendation: isProtectedSystemPath ? "Не отключайте SIP и не меняйте системный том. Смотрите состояние загрузки по данным kmutil и остальные результаты проверки." : "Если это расширение нужно используемому вами устройству, проверьте пакет и переустановите его только из доверенного источника. Не удаляйте его вручную.",
             confidence: "High"
         )
+    }
+}
+
+enum DriverApplicability {
+    case systemComponent
+    case incompatible(String)
+    case loaded
+    case architectureCompatible(String)
+    case undetermined
+
+    var title: String {
+        switch self {
+        case .systemComponent: "Компонент macOS"
+        case .incompatible(let reason): "Не подходит: \(reason)"
+        case .loaded: "Загружен в macOS"
+        case .architectureCompatible(let architecture): "Совместим по архитектуре (\(architecture))"
+        case .undetermined: "Совместимость не подтверждена"
+        }
+    }
+
+    var colorName: String {
+        switch self {
+        case .systemComponent, .loaded: "green"
+        case .incompatible: "orange"
+        case .architectureCompatible: "blue"
+        case .undetermined: "secondary"
+        }
+    }
+}
+
+extension KextRecord {
+    func applicability(on hostArchitecture: String) -> DriverApplicability {
+        if source == "System" { return .systemComponent }
+        if loaded == true { return .loaded }
+        let host = hostArchitecture.lowercased()
+        let slices = (architecture ?? "").lowercased().split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+        guard !slices.isEmpty && (host == "x86_64" || host == "arm64") else { return .undetermined }
+        if host == "x86_64", !slices.contains("x86_64"), slices.contains(where: { $0.hasPrefix("arm64") }) {
+            return .incompatible("только ARM, этот Mac — Intel")
+        }
+        if host == "arm64", !slices.contains("arm64"), slices.contains("x86_64") {
+            return .incompatible("только Intel, этот Mac — Apple Silicon")
+        }
+        return .architectureCompatible(slices.joined(separator: ", "))
     }
 }

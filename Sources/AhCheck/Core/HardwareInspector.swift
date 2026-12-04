@@ -4,6 +4,7 @@ struct HardwareInspector {
     func scan() -> HardwareSummary {
         var result = HardwareSummary()
         result.cpuCores = ProcessInfo.processInfo.processorCount
+        result.cpuArchitecture = ProcessRunner.run("/usr/bin/uname", ["-m"]).0.trimmingCharacters(in: .whitespacesAndNewlines)
         let hardware = profiler("SPHardwareDataType")["SPHardwareDataType"] as? [[String: Any]] ?? []
         let system = hardware.first ?? [:]
         let systemModel = ProcessRunner.run("/usr/sbin/sysctl", ["-n", "hw.model"]).0.trimmingCharacters(in: .whitespacesAndNewlines)
